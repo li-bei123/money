@@ -25,6 +25,7 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--text)}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:4px 2px 12px}
 .topbar h1{font-size:20px;font-weight:700}
 .topbar h1 .logo{margin-right:6px}
+.ver-btn{padding:4px 10px;font-size:12px;border-radius:999px;min-height:28px}
 .sync-chip{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:600;white-space:nowrap}
 .sync-chip.ok{background:var(--in-soft);color:#15803d}
 .sync-chip.err{background:#fee2e2;color:#b91c1c}
@@ -235,7 +236,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span class="sync-chip" id="syncStatus">云同步未连接</span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -417,6 +418,11 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
       </div>
     </div>
     <div class="card">
+      <h2>📚 版本记录</h2>
+      <p class="hint">像 WPS 的历史版本：点顶部"💾 保存版本"随时留档；每天第一次保存也会自动留一档。最多保留8档，存在本机并同步到你自己的云端数据库（与账本主数据分开一行），清浏览器缓存、换设备都能拉回来。恢复前会先把当前内容自动留一档，不会丢。</p>
+      <div id="verList"></div>
+    </div>
+    <div class="card">
       <h2>🧠 记住的标签偏好</h2>
       <p class="hint">你改过某家商户的标签后，这里会记住，下次同一家自动按你的选择归类。</p>
       <div id="ruleList"></div>
@@ -530,14 +536,14 @@ create policy "board access" on expense_ledger
 
 <div class="toast" id="toast"></div>
 
-<script id="embedded-data" type="application/json">{"savedAt":0,"tx":[],"rules":{},"uploads":[],"correctLog":[]}</script>
+<script id="embedded-data" type="application/json">{"savedAt":0,"tx":[],"rules":{},"uploads":[],"correctLog":[],"tomb":[]}</script>
 <script>
 /* SECTION: state */
 var STORE_KEY = 'expense-helper-v1';
 var CLOUD_STORE = 'expense-helper-cloud-v1';
 var cloud = { url:'', key:'', board:'' };
 var lastChange = 0, pushTimer = null;
-var state = { tx: [], rules: {}, uploads: [], correctLog: [] };
+var state = { tx: [], rules: {}, uploads: [], correctLog: [], tomb: [] };
 var now = new Date();
 var viewY = now.getFullYear(), viewM = now.getMonth();
 var cfState = { start: monthKey(now.getFullYear(), now.getMonth()), end: monthKey(now.getFullYear(), now.getMonth()) };
@@ -616,11 +622,13 @@ function dirName(d){ return d === 'expense' ? '支出' : '收入'; }
 
 /* SECTION: storage */
 function persist(){
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: lastChange || Date.now(), tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [] })); } catch(e){}
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: lastChange || Date.now(), tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [], tomb: state.tomb || [] })); } catch(e){}
 }
 function save(){
   lastChange = Date.now();
+  state.tx.forEach(function(t){ if(!t.ts) t.ts = lastChange; });
   persist();
+  maybeAutoVersion();
   if(cloudConfigured()){ clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 800); }
 }
 function load(){
@@ -634,6 +642,8 @@ function load(){
     else { state.tx = loc.tx; state.rules = loc.rules || {}; state.uploads = loc.uploads || []; state.correctLog = loc.correctLog || []; lastChange = loc.savedAt; }
   } else if(embOk){ state.tx = emb.tx; state.rules = emb.rules || {}; state.uploads = emb.uploads || []; state.correctLog = emb.correctLog || []; lastChange = emb.savedAt; persist(); }
   else if(locOk){ state.tx = loc.tx; state.rules = loc.rules || {}; state.uploads = loc.uploads || []; state.correctLog = loc.correctLog || []; lastChange = loc.savedAt; }
+  if(!Array.isArray(state.tomb)) state.tomb = (loc && Array.isArray(loc.tomb)) ? loc.tomb : ((emb && Array.isArray(emb.tomb)) ? emb.tomb : []);
+  if(state.tomb.length){ var tb0 = {}; state.tomb.forEach(function(x){ tb0[x] = 1; }); state.tx = state.tx.filter(function(t){ return !tb0[t.id]; }); }
   state.tx.forEach(function(t){ t.channel = normPlatform(t.channel); migrateCat(t); t.merchant = cleanMerchant(t.merchant); });
   var nr = {};
   for(var rk in state.rules){ var ck = cleanMerchant(rk); var mv = migrateCatName(state.rules[rk], ''); if(!nr[ck]) nr[ck] = mv; }
@@ -652,14 +662,139 @@ function load(){
     }
   });
   var purged = state.tx.length;
-  state.tx = state.tx.filter(function(t){ return !/朝朝宝|朝朝盈/.test(t.merchant || '') && t.cat !== '工资'; });
+  var purgedIds = [];
+  state.tx = state.tx.filter(function(t){ var bad = /朝朝宝|朝朝盈/.test(t.merchant || '') || t.cat === '工资'; if(bad) purgedIds.push(t.id); return !bad; });
   purged -= state.tx.length;
+  addTombs(purgedIds);
   if(purged > 0){
     save();
     setTimeout(function(){ toast('已按规则忽略并删除 ' + purged + ' 笔朝朝宝/工资类记录'); }, 400);
   }
 }
 
+/* SECTION: versions */
+var VER_KEY = 'expense-helper-versions-v1';
+var verCache = null;
+function loadVersions(){ try{ var r = localStorage.getItem(VER_KEY); var v = r ? JSON.parse(r) : []; return Array.isArray(v) ? v : []; }catch(e){ return []; } }
+function persistVersions(){ try{ localStorage.setItem(VER_KEY, JSON.stringify(verCache)); }catch(e){} }
+function todayStr(){ var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function verLabel(v){ var d = new Date(v.ts); return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + (v.kind === 'auto' ? '（自动）' : '（手动）'); }
+function saveVersion(kind){
+  if(verCache === null) verCache = loadVersions();
+  var snap = { ts: Date.now(), day: todayStr(), kind: kind, n: state.tx.length,
+    tx: JSON.parse(JSON.stringify(state.tx)), rules: JSON.parse(JSON.stringify(state.rules || {})),
+    uploads: JSON.parse(JSON.stringify(state.uploads || [])), correctLog: JSON.parse(JSON.stringify(state.correctLog || [])) };
+  verCache.unshift(snap);
+  if(verCache.length > 8) verCache.length = 8;
+  persistVersions();
+  scheduleVerPush();
+  return snap;
+}
+function maybeAutoVersion(){
+  if(verCache === null) verCache = loadVersions();
+  var day = todayStr();
+  for(var i = 0; i < verCache.length; i++){ if(verCache[i].kind === 'auto' && verCache[i].day === day) return; }
+  saveVersion('auto');
+}
+function restoreVersion(idx){
+  if(verCache === null) verCache = loadVersions();
+  var v = verCache[idx];
+  if(!v) return;
+  if(!confirm('恢复到 ' + verLabel(v) + ' 的版本（共 ' + v.n + ' 笔）？当前内容会先自动留一档，不会丢。')) return;
+  saveVersion('auto');
+  var keep = {}; (v.tx || []).forEach(function(t){ keep[t.id] = 1; });
+  var gone = [];
+  state.tx.forEach(function(t){ if(!keep[t.id]) gone.push(t.id); });
+  addTombs(gone);
+  state.tx = JSON.parse(JSON.stringify(v.tx || []));
+  state.rules = JSON.parse(JSON.stringify(v.rules || {}));
+  state.uploads = JSON.parse(JSON.stringify(v.uploads || []));
+  state.correctLog = JSON.parse(JSON.stringify(v.correctLog || []));
+  save(); renderAll();
+  toast('已恢复到 ' + verLabel(v) + ' 的版本');
+}
+function renderVersions(){
+  var box = document.getElementById('verList'); if(!box) return;
+  if(verCache === null) verCache = loadVersions();
+  box.innerHTML = '';
+  if(!verCache.length){
+    var e = document.createElement('div'); e.className = 'parse-empty';
+    e.textContent = '暂无版本记录；点顶部"💾 保存版本"，或今天内任意一次保存后会自动出现第一档';
+    box.appendChild(e); return;
+  }
+  verCache.forEach(function(v, i){
+    var row = document.createElement('div'); row.className = 'set-row';
+    var lab = document.createElement('span'); lab.className = 'p-merchant';
+    lab.textContent = verLabel(v) + ' · 共' + v.n + '笔';
+    var btn = document.createElement('button'); btn.className = 'link-btn'; btn.textContent = '恢复这版';
+    btn.addEventListener('click', function(){ restoreVersion(i); });
+    row.appendChild(lab); row.appendChild(btn); box.appendChild(row);
+  });
+}
+var verPushTimer = null;
+function verBoard(){ return cloud.board + '__ver'; }
+function scheduleVerPush(){ if(!cloudConfigured()) return; clearTimeout(verPushTimer); verPushTimer = setTimeout(syncVersionsPush, 1200); }
+function syncVersionsPush(){
+  if(!cloudConfigured()) return;
+  if(verCache === null) verCache = loadVersions();
+  var base = cloud.url.replace(/\/+$/, '');
+  fetch(base + '/rest/v1/expense_ledger', {
+    method: 'POST',
+    headers: cloudHeaders({ 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal' }),
+    body: JSON.stringify({ board: verBoard(), data: { versions: verCache }, updated_at: Date.now() })
+  }).then(function(r){ if(r.ok) setSync('已同步 · 含版本记录', 'ok'); }).catch(function(){});
+}
+function mergeVersions(remote){
+  if(verCache === null) verCache = loadVersions();
+  if(!Array.isArray(remote)) return verCache.length > 0;
+  var have = {}; verCache.forEach(function(v){ have[v.ts] = 1; });
+  var changed = false;
+  remote.forEach(function(v){ if(v && v.ts && !have[v.ts]){ verCache.push(v); have[v.ts] = 1; changed = true; } });
+  var rh = {}; remote.forEach(function(v){ if(v && v.ts) rh[v.ts] = 1; });
+  verCache.forEach(function(v){ if(!rh[v.ts]) changed = true; });
+  verCache.sort(function(a, b){ return b.ts - a.ts; });
+  if(verCache.length > 8) verCache.length = 8;
+  return changed;
+}
+function fetchVerAndMerge(base){
+  if(!cloudConfigured()) return;
+  fetch(base + '/rest/v1/expense_ledger?board=eq.' + encodeURIComponent(verBoard()) + '&select=data,updated_at', { headers: cloudHeaders() })
+    .then(function(r){ if(!r.ok) throw new Error('http ' + r.status); return r.json(); })
+    .then(function(rows){
+      var row = rows && rows[0];
+      var remote = row && row.data && Array.isArray(row.data.versions) ? row.data.versions : null;
+      var changed = mergeVersions(remote);
+      if(changed){ persistVersions(); scheduleVerPush(); renderVersions(); }
+    }).catch(function(){});
+}
+/* SECTION: tomb & merge */
+function addTombs(ids){
+  if(!ids || !ids.length) return;
+  if(!Array.isArray(state.tomb)) state.tomb = [];
+  var have = {}; state.tomb.forEach(function(x){ have[x] = 1; });
+  ids.forEach(function(id){ if(id && !have[id]){ state.tomb.push(id); have[id] = 1; } });
+  if(state.tomb.length > 800) state.tomb = state.tomb.slice(state.tomb.length - 800);
+}
+function mergeCloudData(d){
+  var tomb = {}; (state.tomb || []).forEach(function(id){ tomb[id] = 1; });
+  var byId = {};
+  state.tx.forEach(function(t){ if(!tomb[t.id]) byId[t.id] = t; });
+  (Array.isArray(d.tx) ? d.tx : []).forEach(function(t){
+    if(tomb[t.id]) return;
+    var cur = byId[t.id];
+    if(!cur || (t.ts || 0) > (cur.ts || 0)) byId[t.id] = t;
+  });
+  var merged = []; for(var id in byId) merged.push(byId[id]);
+  merged.sort(function(a, b){ return (a.date + ' ' + a.time) < (b.date + ' ' + b.time) ? 1 : -1; });
+  state.tx = merged;
+  var cr = d.rules || {}; for(var k in cr){ if(state.rules[k] == null) state.rules[k] = cr[k]; }
+  var cu = {}; (state.uploads || []).forEach(function(u){ cu[u.id] = 1; });
+  (d.uploads || []).forEach(function(u){ if(!cu[u.id]) state.uploads.push(u); });
+  var ct = {}; (state.correctLog || []).forEach(function(L){ ct[L.ts] = 1; });
+  (d.correctLog || []).forEach(function(L){ if(!ct[L.ts]){ state.correctLog.push(L); ct[L.ts] = 1; } });
+  state.correctLog.sort(function(a, b){ return b.ts - a.ts; });
+  if(state.correctLog.length > 30) state.correctLog.length = 30;
+}
 /* SECTION: cloud sync */
 function cloudConfigured(){ return !!(cloud.url && cloud.key && cloud.board); }
 function loadCloud(){
@@ -687,9 +822,10 @@ function syncNow(){
   }).then(function(rows){
     var row = rows && rows[0];
     if(row && row.updated_at > lastChange && row.data && Array.isArray(row.data.tx)){
-      state.tx = row.data.tx; state.rules = row.data.rules || {}; state.uploads = row.data.uploads || []; state.correctLog = row.data.correctLog || [];
+      addTombs(row.data.tomb || []);
+      mergeCloudData(row.data);
       lastChange = row.updated_at;
-      persist(); renderAll();
+      persist(); save(); renderAll();
       setSync('已同步 · 云端更新', 'ok');
       return;
     }
@@ -697,13 +833,14 @@ function syncNow(){
       return fetch(base + '/rest/v1/expense_ledger', {
         method: 'POST',
         headers: cloudHeaders({ 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal' }),
-        body: JSON.stringify({ board: cloud.board, data: { tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [] }, updated_at: lastChange })
+        body: JSON.stringify({ board: cloud.board, data: { tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [], tomb: state.tomb || [] }, updated_at: lastChange })
       }).then(function(r){
         if(!r.ok) throw new Error('http ' + r.status);
         setSync('已同步 · ' + new Date().toTimeString().slice(0,5), 'ok');
       });
     }
     setSync('已同步 · ' + new Date().toTimeString().slice(0,5), 'ok');
+    fetchVerAndMerge(base);
   }).catch(function(){
     setSync('云端连不上，暂存本机', 'err');
   });
@@ -1454,7 +1591,7 @@ function renderRules(){
     box.appendChild(it);
   });
 }
-function renderAll(){ renderList(); renderCharts(); renderRules(); renderBills(); renderCorrectLog(); }
+function renderAll(){ renderList(); renderCharts(); renderRules(); renderBills(); renderCorrectLog(); renderVersions(); }
 
 /* SECTION: edit modal */
 function openEdit(id){
@@ -1486,18 +1623,20 @@ function saveEdit(){
   t.dir = document.getElementById('eDir').value;
   t.cat = newCat;
   t.merchant = newMer;
+  t.ts = Date.now();
   save(); renderAll(); closeEdit(); toast('已保存修改');
 }
 function deleteEdit(){
   if(!editingId) return;
   if(!confirm('确定删除这笔记录吗？')) return;
+  addTombs([editingId]);
   state.tx = state.tx.filter(function(x){ return x.id !== editingId; });
   save(); renderAll(); closeEdit(); toast('已删除');
 }
 
 /* SECTION: backup */
 function exportBackup(){
-  var payload = { app: '记账小助手', version: 1, exportedAt: new Date().toISOString(), tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [] };
+  var payload = { app: '记账小助手', version: 1, exportedAt: new Date().toISOString(), tx: state.tx, rules: state.rules, uploads: state.uploads || [], correctLog: state.correctLog || [], tomb: state.tomb || [] };
   var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1518,6 +1657,7 @@ function importBackup(file){
       state.rules = data.rules || {};
       if(Array.isArray(data.uploads)) state.uploads = data.uploads;
       if(Array.isArray(data.correctLog)) state.correctLog = data.correctLog;
+      if(Array.isArray(data.tomb)) addTombs(data.tomb);
       save(); renderAll(); toast('导入成功，共 ' + data.tx.length + ' 笔');
     } catch(e){ toast('文件格式不对，导入失败'); }
   };
@@ -2377,7 +2517,7 @@ function runCorrect(files){
     res.matched.forEach(function(r){
       if(r.sure && r.suggest !== r.tx.cat){
         var oldCat = r.tx.cat;
-        r.tx.cat = r.suggest;
+        r.tx.cat = r.suggest; r.tx.ts = Date.now();
         if(!GENERIC_MERCHANT.test(r.tx.merchant || '')) state.rules[r.tx.merchant] = r.suggest;
         changes.push({ tx: r.tx, from: oldCat, to: r.suggest, product: r.item.product });
       }
@@ -2512,6 +2652,10 @@ document.getElementById('mAddBtn').addEventListener('click', function(){
 });
 document.getElementById('eSaveBtn').addEventListener('click', saveEdit);
 document.getElementById('eDeleteBtn').addEventListener('click', deleteEdit);
+document.getElementById('verSaveBtn').addEventListener('click', function(){
+  var v = saveVersion('manual'); renderVersions();
+  toast('已保存版本（共' + v.n + '笔），在 设置→版本记录 可回翻恢复');
+});
 document.getElementById('eCloseBtn').addEventListener('click', closeEdit);
 document.getElementById('editModal').addEventListener('click', function(e){ if(e.target === this) closeEdit(); });
 
@@ -2574,6 +2718,7 @@ document.getElementById('dedupeBtn').addEventListener('click', function(){
   });
   if(!dups.length){ toast('没有发现重复记录'); return; }
   if(!confirm('发现 ' + dups.length + ' 条重复记录（时间、方式、内容、金额完全相同），将每组只保留第一条、删除其余。确定继续？')) return;
+  addTombs(state.tx.filter(function(t, i){ return dups.indexOf(i) >= 0; }).map(function(t){ return t.id; }));
   state.tx = state.tx.filter(function(t, i){ return dups.indexOf(i) < 0; });
   save(); renderAll();
   toast('已清理 ' + dups.length + ' 条重复记录');
@@ -2581,6 +2726,7 @@ document.getElementById('dedupeBtn').addEventListener('click', function(){
 document.getElementById('resetBtn').addEventListener('click', function(){
   if(!confirm('确定清空全部记账数据吗？建议先导出备份。')) return;
   if(!confirm('再确认一次：清空后无法恢复（云端也会同步清空）。继续？')) return;
+  addTombs(state.tx.map(function(t){ return t.id; }));
   state.tx = []; state.rules = {}; state.uploads = []; state.correctLog = [];
   clearBillImages();
   save(); renderAll(); toast('已清空');
