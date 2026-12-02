@@ -1727,7 +1727,7 @@ function clearBillImages(){
         var c = req.result;
         if(c){
           var k = String(c.key);
-          if(k.indexOf('billimg-') === 0 || k.indexOf('billthumb-') === 0) c.delete();
+          if(k.indexOf('billimg-') === 0 || k.indexOf('billthumb-') === 0 || k.indexOf('billview-') === 0) c.delete();
           c.continue();
         }
       };
@@ -1740,8 +1740,60 @@ function trimBills(){
   while(state.uploads.length && (state.uploads.length > 60 || total > BILL_MAX)){
     var oldB = state.uploads.pop();
     total -= oldB.count;
-    for(var i = 0; i < oldB.count; i++){ idbDel('billimg-' + oldB.id + '-' + i); idbDel('billthumb-' + oldB.id + '-' + i); }
+    for(var i = 0; i < oldB.count; i++){ idbDel('billimg-' + oldB.id + '-' + i); idbDel('billthumb-' + oldB.id + '-' + i); idbDel('billview-' + oldB.id + '-' + i); }
+    var ok2 = []; for(var oi = 0; oi < oldB.count; oi++) ok2.push(oldB.id + '-' + oi); dropCloudImgs(ok2);
   }
+}
+var cloudImgs = null, imgsPushTimer = null, imgsFetching = null;
+function imgsBoard(){ return cloud.board + '__imgs'; }
+function pushImgs(){
+  if(!cloudConfigured() || cloudImgs === null) return;
+  clearTimeout(imgsPushTimer);
+  imgsPushTimer = setTimeout(function(){
+    var base = cloud.url.replace(/\/+$/, '');
+    fetch(base + '/rest/v1/expense_ledger', {
+      method: 'POST',
+      headers: cloudHeaders({ 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify({ board: imgsBoard(), data: { imgs: cloudImgs }, updated_at: Date.now() })
+    }).catch(function(){});
+  }, 1500);
+}
+function ensureCloudImgs(){
+  if(cloudImgs !== null) return Promise.resolve(cloudImgs);
+  if(imgsFetching) return imgsFetching;
+  if(!cloudConfigured()){ cloudImgs = {}; return Promise.resolve(cloudImgs); }
+  var base = cloud.url.replace(/\/+$/, '');
+  imgsFetching = fetch(base + '/rest/v1/expense_ledger?board=eq.' + encodeURIComponent(imgsBoard()) + '&select=data', { headers: cloudHeaders() })
+    .then(function(r){ return r.ok ? r.json() : []; })
+    .then(function(rows){
+      var d = rows && rows[0] && rows[0].data;
+      cloudImgs = (d && d.imgs) || {};
+      imgsFetching = null;
+      return cloudImgs;
+    }).catch(function(){ imgsFetching = null; if(cloudImgs === null) cloudImgs = {}; return cloudImgs; });
+  return imgsFetching;
+}
+function addCloudImg(key, durl){
+  ensureCloudImgs().then(function(map){
+    map[key] = durl;
+    var keep = {}, cnt = 0, size = 0;
+    for(var bi = 0; bi < (state.uploads || []).length && cnt < 6 && size < 2500000; bi++){
+      var b = state.uploads[bi];
+      for(var i = 0; i < b.count && cnt < 6; i++){
+        var k = b.id + '-' + i;
+        if(map[k]){ keep[k] = map[k]; cnt++; size += map[k].length; }
+      }
+    }
+    if(!keep[key]) keep[key] = durl;
+    cloudImgs = keep;
+    pushImgs();
+  }).catch(function(){});
+}
+function dropCloudImgs(keys){
+  if(cloudImgs === null) return;
+  var hit = false;
+  keys.forEach(function(k){ if(cloudImgs[k]){ delete cloudImgs[k]; hit = true; } });
+  if(hit) pushImgs();
 }
 function compressBill(file, key){
   var load;
@@ -1769,6 +1821,12 @@ function compressBill(file, key){
       cv2.width = 160; cv2.height = Math.max(1, Math.round(cropH * 160 / sw));
       cv2.getContext('2d').drawImage(cv, 0, 0, sw, cropH, 0, 0, cv2.width, cv2.height);
       idbSet('billthumb-' + key, cv2.toDataURL('image/jpeg', 0.55));
+      var vs = Math.min(1, 640 / sw);
+      var cv3 = document.createElement('canvas'); cv3.width = Math.max(1, Math.round(sw * vs)); cv3.height = Math.max(1, Math.round(sh * vs));
+      cv3.getContext('2d').drawImage(cv, 0, 0, sw, sh, 0, 0, cv3.width, cv3.height);
+      var vdurl = cv3.toDataURL('image/jpeg', 0.6);
+      idbSet('billview-' + key, vdurl);
+      addCloudImg(key, vdurl);
     });
   });
 }
@@ -1785,13 +1843,17 @@ function saveBills(files){
   renderBills();
 }
 function openBillViewer(key){
+  var v = document.getElementById('billViewer');
+  function showDurl(durl){ document.getElementById('billImg').src = durl; v.hidden = false; }
   idbGet('billimg-' + key).then(function(blob){
-    if(!blob){ toast('这张图保存在当时上传的设备上，本机没有'); return; }
-    var url = URL.createObjectURL(blob);
-    var v = document.getElementById('billViewer');
-    document.getElementById('billImg').src = url;
-    v._url = url;
-    v.hidden = false;
+    if(blob){ var url = URL.createObjectURL(blob); v._url = url; showDurl(url); return; }
+    return idbGet('billview-' + key).then(function(d){
+      if(d){ showDurl(d); return; }
+      return ensureCloudImgs().then(function(map){
+        if(map[key]){ idbSet('billview-' + key, map[key]); showDurl(map[key]); }
+        else toast('本机没有原图，云端也没存这张的可查看版（云端只保留最近几次上传的可查看版）');
+      });
+    });
   }).catch(function(){ toast('图片读取失败'); });
 }
 function closeBillViewer(){
@@ -1806,7 +1868,9 @@ function deleteBatch(batchId){
   if(!b) return;
   if(!confirm('删除 ' + billGroupLabel(b.ts) + ' 上传的 ' + b.count + ' 张截图记录？已入账的数据不受影响。')) return;
   state.uploads = state.uploads.filter(function(x){ return x.id !== batchId; });
-  for(var i = 0; i < b.count; i++){ idbDel('billimg-' + b.id + '-' + i); idbDel('billthumb-' + b.id + '-' + i); }
+  var bkeys = [];
+  for(var i = 0; i < b.count; i++){ bkeys.push(b.id + '-' + i); idbDel('billimg-' + b.id + '-' + i); idbDel('billthumb-' + b.id + '-' + i); idbDel('billview-' + b.id + '-' + i); }
+  dropCloudImgs(bkeys);
   save(); renderBills();
 }
 function renderBills(){
