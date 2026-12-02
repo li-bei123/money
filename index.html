@@ -346,14 +346,6 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
       <p class="chart-note">标签共18个；红色−记为支出、绿色＋记为收入，占比图按支出笔的标签统计。</p>
     </div>
     <div class="chart-card">
-      <h3>📈 每日支出走势</h3>
-      <div class="chart-wrap" id="lineBox"></div>
-    </div>
-    <div class="chart-card">
-      <h3>🏆 标签排行</h3>
-      <div id="rankBox"></div>
-    </div>
-    <div class="chart-card">
       <h3>💚 收入标签占比</h3>
       <div class="donut-flex">
         <div class="donut-box chart-wrap" id="netBox"></div>
@@ -365,6 +357,10 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
       <h3>📊 实际支出标签图谱（支出 − 退货）</h3>
       <div class="chart-wrap" id="netBarBox"></div>
       <p class="chart-note">每个标签净值＝该标签支出 − 该标签退货（本期才到账的历史退款也算在内）。正数柱子在横轴上方（红，实际花掉），负数在下方（绿，退回多于支出）。</p>
+    </div>
+    <div class="chart-card">
+      <h3>📈 每日支出走势</h3>
+      <div class="chart-wrap" id="lineBox"></div>
     </div>
     <div class="chart-card">
       <h3>📊 逐月收支对比</h3>
@@ -1413,37 +1409,6 @@ function renderLine(list, startKey, endKey){
   }
   box.appendChild(svg);
 }
-function renderRank(list){
-  var box = document.getElementById('rankBox');
-  box.innerHTML = '';
-  var arr = catNet(list);
-  if(!arr.length){
-    var e = document.createElement('div'); e.className = 'parse-empty';
-    e.textContent = '本月暂无支出数据';
-    box.appendChild(e);
-    return;
-  }
-  var total = arr.reduce(function(s,x){ return s + x.val; }, 0);
-  var max = arr[0].val;
-  arr.forEach(function(x, i){
-    var row = document.createElement('div'); row.className = 'rank-row';
-    var top = document.createElement('div'); top.className = 'rank-top';
-    var nm = document.createElement('span');
-    nm.textContent = (CAT_ICON[x.cat] || '') + ' ' + x.cat;
-    top.appendChild(nm);
-    var rv = document.createElement('span'); rv.className = 'rv';
-    rv.textContent = money(x.val) + ' 元 · ' + (x.val / total * 100).toFixed(1) + '%';
-    top.appendChild(rv);
-    row.appendChild(top);
-    var bar = document.createElement('div'); bar.className = 'rank-bar';
-    var fill = document.createElement('div'); fill.className = 'rank-fill';
-    fill.style.width = (x.val / max * 100) + '%';
-    fill.style.background = PALETTE[i % PALETTE.length];
-    bar.appendChild(fill);
-    row.appendChild(bar);
-    box.appendChild(row);
-  });
-}
 function renderIncomeDonut(list){
   var box = document.getElementById('netBox');
   var lg = document.getElementById('netLegend');
@@ -1639,7 +1604,6 @@ function renderCharts(){
   }
   renderDonut(list);
   renderLine(list, ls, le);
-  renderRank(list);
   renderIncomeDonut(list);
   renderNetBar(list);
   var rn = rangeNorm();
