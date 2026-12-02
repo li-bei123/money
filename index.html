@@ -885,7 +885,7 @@ function normChannel(c){ return (c || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, 
 function normPlatform(c){
   var t = normChannel(c);
   if(!t) return '';
-  if(/抖音|拌音|拉音|抖言|抖意/.test(t)) return '抖音';
+  if(/抖音|拌音|拉音|抖言|抖意|树音|拖音/.test(t)) return '抖音';
   if(/支付宝|支村宝|支何宝|文付宝/.test(t)) return '支付宝';
   if(/财付通|微信/.test(t)) return '微信';
   if(/拼多多/.test(t)) return '拼多多';
@@ -895,7 +895,7 @@ function normPlatform(c){
   return '';
 }
 function isIgnoredXfer(typeStr){
-  return /朝朝宝|朝朝盈/.test(normText(typeStr));
+  return /朝朝宝|朝朝盈|转至他行|实时转至|转至本人/.test(normText(typeStr));
 }
 function isIgnoredSalary(typeStr){
   return /工资|代发|奖金|薪酬/.test(normText(typeStr));
@@ -943,16 +943,36 @@ function pickAmount(seg){
   var v = parseFloat(m[1].replace(/,/g, ''));
   return v > 0 ? v : 0;
 }
+function pickType(seg){
+  var best = null;
+  var patterns = [
+    /交易(?:类型|动向)\s*([\s\S]*?)(?=交易时间|交易类型|交易动向|尾[号己与亏忆]|金额|账号|【|$)/g,
+    /(?:类型|动向)\s*([\s\S]*?)(?=交易时间|类型|动向|尾[号己与亏忆]|金额|账号|【|$)/g
+  ];
+  for(var p = 0; p < patterns.length; p++){
+    var re = patterns[p], m;
+    while((m = re.exec(seg)) !== null){
+      var v = cleanType(m[1]);
+      if(!v) continue;
+      if(!best){ best = v; }
+      else {
+        var a = /退款|退货/.test(best), b = /退款|退货/.test(v);
+        if((b && !a) || (a === b && v.length > best.length)) best = v;
+      }
+    }
+    if(best) break;
+  }
+  return best;
+}
 function extractField(seg){
   var amount = pickAmount(seg);
   if(!amount) return null;
   var tm = seg.match(/(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/);
   if(!tm) return null;
-  var ty = seg.match(/交易(?:类型|动向)\s*([\s\S]*?)(?=交易时间|尾[号己与亏忆]|金额|账号|【|$)/);
-  if(!ty) ty = seg.match(/(?:类型|动向)\s*([\s\S]*?)(?=交易时间|尾[号己与亏忆]|金额|账号|【|$)/);
-  if(ty && (isIgnoredXfer(ty[1]) || isIgnoredSalary(ty[1]))) return null;
+  var tyVal = pickType(seg);
+  if(tyVal && (isIgnoredXfer(tyVal) || isIgnoredSalary(tyVal))) return null;
   var typeStr;
-  if(ty){ typeStr = cleanType(ty[1]); }
+  if(tyVal){ typeStr = tyVal; }
   else {
     typeStr = cleanType(seg)
       .replace(/金额[，,“”"\-—人民币]*[0-9.,]+元?/g, '')
