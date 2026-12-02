@@ -25,6 +25,7 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--text)}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:4px 2px 12px}
 .topbar h1{font-size:20px;font-weight:700}
 .topbar h1 .logo{margin-right:6px}
+.ver-tag{font-size:11px;color:#9aa1b2}
 .ver-btn{padding:4px 10px;font-size:12px;border-radius:999px;min-height:28px}
 .sync-chip{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:600;white-space:nowrap}
 .sync-chip.ok{background:var(--in-soft);color:#15803d}
@@ -236,7 +237,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v80</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1742,7 +1743,7 @@ function trimBills(){
     var ok2 = []; for(var oi = 0; oi < oldB.count; oi++) ok2.push(oldB.id + '-' + oi); dropCloudImgs(ok2);
   }
 }
-var cloudImgs = null, imgsPushTimer = null, imgsFetching = null;
+var cloudImgs = null, imgsPushTimer = null, imgsFetching = null, imgsFetchedAt = 0;
 function imgsBoard(){ return cloud.board + '__imgs'; }
 function pushImgs(){
   if(!cloudConfigured() || cloudImgs === null) return;
@@ -1756,8 +1757,8 @@ function pushImgs(){
     }).catch(function(){});
   }, 1500);
 }
-function ensureCloudImgs(){
-  if(cloudImgs !== null) return Promise.resolve(cloudImgs);
+function ensureCloudImgs(force){
+  if(!force && cloudImgs !== null) return Promise.resolve(cloudImgs);
   if(imgsFetching) return imgsFetching;
   if(!cloudConfigured()){ cloudImgs = {}; return Promise.resolve(cloudImgs); }
   var base = cloud.url.replace(/\/+$/, '');
@@ -1767,6 +1768,7 @@ function ensureCloudImgs(){
       var d = rows && rows[0] && rows[0].data;
       cloudImgs = (d && d.imgs) || {};
       imgsFetching = null;
+      imgsFetchedAt = Date.now();
       return cloudImgs;
     }).catch(function(){ imgsFetching = null; if(cloudImgs === null) cloudImgs = {}; return cloudImgs; });
   return imgsFetching;
@@ -1847,9 +1849,10 @@ function openBillViewer(key){
     if(blob){ var url = URL.createObjectURL(blob); v._url = url; showDurl(url); return; }
     return idbGet('billview-' + key).then(function(d){
       if(d){ showDurl(d); return; }
-      return ensureCloudImgs().then(function(map){
+      var stale = cloudImgs !== null && (Date.now() - imgsFetchedAt) > 15000;
+      return ensureCloudImgs(stale).then(function(map){
         if(map[key]){ idbSet('billview-' + key, map[key]); showDurl(map[key]); }
-        else toast('本机没有原图，云端也没存这张的可查看版（云端只保留最近几次上传的可查看版）');
+        else toast('本机没有原图，云端也没存这张的可查看版（确认上传设备已刷新到新版后重传一次）');
       });
     });
   }).catch(function(){ toast('图片读取失败'); });
