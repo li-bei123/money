@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v82</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v83</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1010,7 +1010,7 @@ function extractRaw(seg){
   if(t.merchant.length > 40) t.merchant = t.merchant.slice(0, 40) + '…';
   return t;
 }
-function txKey(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + t.dir; }
+function txKey(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + t.dir + '|' + normText(t.merchant || ''); }
 function parseSMS(text){
   var segs = text.split(/(?=交易提醒|【招商银行】|金额|您账户|您尾号)/);
   var out = [], seen = {};
@@ -2146,15 +2146,15 @@ function wordTime(w, words){
   return null;
 }
 function recomputeDups(list){
-  var seen = {};
+  var stateCount = {};
+  state.tx.forEach(function(x){ var k = txKey(x); stateCount[k] = (stateCount[k] || 0) + 1; });
+  var inBatch = {};
   list.forEach(function(t){
     var k = txKey(t);
     t._dup = false; t._fixId = null;
-    if(seen[k]){ t._dup = true; return; }
-    seen[k] = 1;
-    for(var i = 0; i < state.tx.length; i++){
-      if(txKey(state.tx[i]) === k){ t._dup = true; return; }
-    }
+    var idx = inBatch[k] || 0;
+    inBatch[k] = idx + 1;
+    if(idx < (stateCount[k] || 0)){ t._dup = true; return; }
     if(t._origAmt != null){
       for(var j = 0; j < state.tx.length; j++){
         var x = state.tx[j];
