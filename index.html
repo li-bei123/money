@@ -87,6 +87,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
 .bill-thumb{width:64px;height:88px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#f5f6fa;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
 .bill-thumb img{width:100%;height:100%;object-fit:cover;object-position:top}
 #billViewer{overflow:auto;align-items:flex-start;padding:14px}
+.bv-close{position:fixed;top:10px;right:10px;z-index:5;width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:18px;border:none;line-height:1}
 /* SECTION: preview screen */
 .sms-title{font-size:13px;color:var(--muted);font-weight:600}
 .sms-row{display:flex;gap:8px;font-size:14px;margin-top:7px;align-items:baseline}
@@ -237,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v81</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v82</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -469,6 +470,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
 
 <!-- SECTION: bill viewer -->
 <div class="modal-mask" id="billViewer" hidden>
+  <button type="button" class="bv-close" id="billViewerClose" title="关闭">✕</button>
   <img id="billImg" alt="账单截图" style="max-width:min(96vw,720px);border-radius:8px;background:#fff">
 </div>
 
@@ -1844,7 +1846,7 @@ function saveBills(files){
 }
 function openBillViewer(key){
   var v = document.getElementById('billViewer');
-  function showDurl(durl){ document.getElementById('billImg').src = durl; v.hidden = false; }
+  function showDurl(durl){ document.getElementById('billImg').src = durl; v.hidden = false; if(!v._pushed){ v._pushed = true; try{ history.pushState({ bv: 1 }, ''); }catch(e){} } }
   idbGet('billimg-' + key).then(function(blob){
     if(blob){ var url = URL.createObjectURL(blob); v._url = url; showDurl(url); return; }
     return idbGet('billview-' + key).then(function(d){
@@ -1860,6 +1862,7 @@ function openBillViewer(key){
 function closeBillViewer(){
   var v = document.getElementById('billViewer');
   v.hidden = true;
+  if(v._pushed){ v._pushed = false; try{ history.back(); }catch(e){} }
   if(v._url){ URL.revokeObjectURL(v._url); v._url = null; }
   document.getElementById('billImg').removeAttribute('src');
 }
@@ -1924,7 +1927,7 @@ function renderBills(){
   });
 }
 document.getElementById('billViewer').addEventListener('click', function(e){
-  if(e.target === this) closeBillViewer();
+  closeBillViewer();
 });
 
 /* SECTION: ocr engine */
@@ -2759,6 +2762,11 @@ document.getElementById('mAddBtn').addEventListener('click', function(){
 });
 document.getElementById('eSaveBtn').addEventListener('click', saveEdit);
 document.getElementById('eDeleteBtn').addEventListener('click', deleteEdit);
+document.getElementById('billViewerClose').addEventListener('click', function(e){ e.stopPropagation(); closeBillViewer(); });
+window.addEventListener('popstate', function(){
+  var v = document.getElementById('billViewer');
+  if(!v.hidden){ v._pushed = false; closeBillViewer(); }
+});
 document.getElementById('verSaveBtn').addEventListener('click', function(){
   var v = saveVersion('manual'); renderVersions();
   toast('已保存版本（共' + v.n + '笔），在 设置→版本记录 可回翻恢复');
