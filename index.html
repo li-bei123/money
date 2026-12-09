@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v84</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v85</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -972,9 +972,10 @@ function pickType(seg){
 }
 function extractField(seg){
   var amount = pickAmount(seg);
-  if(!amount) return null;
+  var noamt = !amount;
   var tm = seg.match(/(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/);
   if(!tm) return null;
+  if(noamt && !/交易(?:类型|动向)/.test(seg)) return null;
   var tyVal = pickType(seg);
   if(tyVal && (isIgnoredXfer(tyVal) || isIgnoredSalary(tyVal))) return null;
   var typeStr;
@@ -988,7 +989,9 @@ function extractField(seg){
       .replace(/时间\d{4}年\d{1,2}月\d{1,2}日/g, '');
   }
   var tail = seg.match(/尾[号己与亏]\s*(\d{3,4})/);
-  return buildTx(amount, +tm[1], +tm[2], +tm[3], tm[4], typeStr, tail ? tail[1] : '');
+  var t0 = buildTx(amount, +tm[1], +tm[2], +tm[3], tm[4], typeStr, tail ? tail[1] : '');
+  if(noamt){ t0.amount = 0; t0._noamt = true; }
+  return t0;
 }
 function extractRaw(seg){
   var tm = seg.match(/(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/);
@@ -1017,14 +1020,11 @@ function extractRaw(seg){
 function txKey(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + t.dir + '|' + normText(t.merchant || ''); }
 function parseSMS(text){
   var segs = text.split(/(?=交易提醒|【招商银行】|金额|您账户|您尾号)/);
-  var out = [], seen = {};
+  var out = [];
   segs.forEach(function(seg){
     if(!seg || !seg.trim()) return;
     var t = extractField(seg) || extractRaw(seg);
     if(!t) return;
-    var k = txKey(t);
-    if(seen[k]) return;
-    seen[k] = 1;
     t._dup = state.tx.some(function(x){ return txKey(x) === k; });
     out.push(t);
   });
@@ -1069,6 +1069,7 @@ function renderPreview(){
     if(t._fixId){ var xb = document.createElement('span'); xb.className = 'badge'; xb.textContent = '将更新账本旧金额'; head.appendChild(xb); }
     else if(!t._sure){ var ab = document.createElement('span'); ab.className = 'badge attn'; ab.textContent = '分类请确认'; head.appendChild(ab); }
     if(t._corrected){ var cb2 = document.createElement('span'); cb2.className = 'badge'; cb2.textContent = '金额已校正'; head.appendChild(cb2); }
+    if(t._noamt){ var nb2 = document.createElement('span'); nb2.className = 'badge attn'; nb2.textContent = '金额未读出'; head.appendChild(nb2); }
     var ck = document.createElement('label'); ck.className = 'p-check';
     var cb = document.createElement('input'); cb.type = 'checkbox';
     cb.checked = !t._dup; cb.disabled = t._dup;
@@ -1091,10 +1092,10 @@ function renderPreview(){
     var ai = document.createElement('input');
     ai.type = 'number'; ai.step = '0.01'; ai.min = '0'; ai.inputMode = 'decimal';
     ai.className = 'amt-input ' + (t.dir === 'expense' ? 'minus' : 'plus');
-    ai.value = t.amount; ai.disabled = t._dup;
+    ai.value = t._noamt ? '' : t.amount; ai.disabled = t._dup;
     ai.addEventListener('change', function(){
       var v = parseFloat(ai.value);
-      if(v > 0){ t.amount = Math.round(v * 100) / 100; } else { ai.value = t.amount; }
+      if(v > 0){ t.amount = Math.round(v * 100) / 100; t._noamt = false; } else { ai.value = t._noamt ? '' : t.amount; }
     });
     wrap.appendChild(ai);
     var yuan = document.createElement('span'); yuan.textContent = '元';
@@ -1134,7 +1135,8 @@ function updateConfirmCount(){
   document.getElementById('confirmBtn').textContent = '确认入账（' + n + ' 笔）';
 }
 function confirmParse(){
-  var chosen = pending.filter(function(t){ return t._include !== false; });
+  var chosen = pending.filter(function(t){ return t._include !== false && !t._noamt; });
+  var skippedNo = pending.filter(function(t){ return t._include !== false && t._noamt; }).length;
   var added = 0, updated = 0;
   chosen.forEach(function(t){
     if(t._dup) return;
@@ -1154,7 +1156,7 @@ function confirmParse(){
   document.getElementById('previewScreen').hidden = true;
   document.getElementById('resumeCard').hidden = true;
   document.getElementById('smsInput').value = '';
-  if(added || updated){ save(); renderAll(); toast('已入账 ' + added + ' 笔' + (updated ? '，更新 ' + updated + ' 笔旧金额' : '')); switchTab('list'); }
+  if(added || updated || skippedNo){ save(); renderAll(); toast('已入账 ' + added + ' 笔' + (updated ? '，更新 ' + updated + ' 笔旧金额' : '') + (skippedNo ? '，跳过 ' + skippedNo + ' 笔金额未读（回预览填金额后可再入）' : '')); switchTab('list'); }
 }
 
 /* SECTION: list render */
@@ -2193,7 +2195,11 @@ function runOcr(files){
   var fullText = '', jobs = [];
   getOcrWorker().then(function(worker){
     var chain = Promise.resolve();
+    var seenFiles = {};
     files.forEach(function(f, fi){
+      var fk = (f.name || '') + '|' + f.size;
+      if(seenFiles[fk]) return;
+      seenFiles[fk] = 1;
       chain = chain.then(function(){
         setOcrProgress(null, '正在处理第 ' + (fi + 1) + '/' + files.length + ' 张图片…');
         return imageToSlices(f).then(function(ss){
@@ -2203,8 +2209,11 @@ function runOcr(files){
             seq = seq.then(function(){
               setOcrProgress(ocrDone / ocrTotal * 60, '识别第 ' + (fi + 1) + '/' + files.length + ' 张 · 长图分段 ' + (j + 1) + '/' + ss.length + '（分段数不是笔数）');
               return worker.recognize(cv).then(function(r){
-                fullText += r.data.text + '\n';
-                var words = r.data.words || [];
+                var cutY = j > 0 ? 150 : 0;
+                var lines = r.data.lines || [];
+                var txt = lines.length ? lines.filter(function(l){ return l.bbox.y0 >= cutY; }).map(function(l){ return l.text; }).join('\n') : r.data.text;
+                fullText += txt + '\n';
+                var words = (r.data.words || []).filter(function(wd){ return wd.bbox.y0 >= cutY; });
                 words.forEach(function(cd){
                   if(!/\d+\.\d{1,2}/.test(cd.text) || /[:：]/.test(cd.text)) return;
                   var tk = wordTime(cd, words);
