@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v86</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v87</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1944,13 +1944,16 @@ document.getElementById('billViewer').addEventListener('click', function(e){
 });
 
 /* SECTION: ocr engine */
+var SELF_BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
 var OCR_SOURCES = [
+  { base: SELF_BASE, core: SELF_BASE },
   { base: 'https://registry.npmmirror.com/tesseract.js/5.1.1/files/dist', core: 'https://registry.npmmirror.com/tesseract.js-core/5.1.1/files' },
   { base: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist', core: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1' },
   { base: 'https://gcore.jsdelivr.net/npm/tesseract.js@5.1.1/dist', core: 'https://gcore.jsdelivr.net/npm/tesseract.js-core@5.1.1' },
   { base: 'https://unpkg.com/tesseract.js@5.1.1/dist', core: 'https://unpkg.com/tesseract.js-core@5.1.1' }
 ];
 var OCR_LANGS = [
+  { path: SELF_BASE, gzip: false },
   { path: 'https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main', gzip: false },
   { path: 'https://gcore.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main', gzip: false },
   { path: 'https://tessdata.projectnaptha.com/4.0.0', gzip: true }
