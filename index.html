@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v90</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v91</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1999,13 +1999,18 @@ function seedEngineFromSelf(){
     return fetch(u).then(function(r){ if(!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(function(t){ return idbSet(k, t); });
   }
   var jobs = [
-    put('eng-lib.js', B + 'tesseract.min.js'),
-    put('eng-worker.js', B + 'worker.min.js'),
-    put('eng-core-simd.wasm.js', B + 'tesseract-core-simd.wasm.js'),
-    putBin('./chi_sim.traineddata', B + 'chi_sim.traineddata')
+    withTimeout(put('eng-lib.js', B + 'tesseract.min.js'), 20000, 'seed').catch(function(){ return null; }),
+    withTimeout(put('eng-worker.js', B + 'worker.min.js'), 20000, 'seed').catch(function(){ return null; }),
+    withTimeout(put('eng-core-simd.wasm.js', B + 'tesseract-core-simd.wasm.js'), 30000, 'seed').catch(function(){ return null; }),
+    withTimeout(putBin('./chi_sim.traineddata', B + 'chi_sim.traineddata'), 30000, 'seed').catch(function(){ return null; })
   ];
-  jobs.push(putBin('./eng.traineddata', 'https://gcore.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/eng.traineddata').catch(function(){}));
+  jobs.push(withTimeout(putBin('./eng.traineddata', 'https://gcore.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/eng.traineddata'), 15000, 'seed-eng').catch(function(){ return null; }));
   return Promise.all(jobs);
+}
+var seedPromise = null;
+function seedOnce(){
+  if(!seedPromise) seedPromise = seedEngineFromSelf().catch(function(){ return null; });
+  return seedPromise;
 }
 function tryCachedEngine(langCode){
   return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('eng-core.wasm.js')]).then(function(c){
@@ -2114,9 +2119,11 @@ function primeLangCache(){
 }
 function tryEngine(idx){
   if(idx === 0){
-    return tryCachedEngine().catch(function(e){
-      try{ console.warn('cached-engine-fail:', e && e.message); }catch(_e){}
-      return seedEngineFromSelf().catch(function(){ return null; }).then(function(){ return tryCachedEngine(); });
+    return seedOnce().then(function(){
+      return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('./chi_sim.traineddata')]);
+    }).then(function(c){
+      if(c[0] && c[1] && c[2] && c[3]) return tryCachedEngine();
+      return tryEngineSrc(0);
     }).catch(function(){ return tryEngineSrc(0); });
   }
   return tryEngineSrc(idx);
@@ -2152,7 +2159,7 @@ function tryEngineSrc(idx){
 }
 function getOcrWorker(){
   if(ocrWorker) return Promise.resolve(ocrWorker);
-  return primeLangCache().then(function(){
+  return withTimeout(primeLangCache(), 20000, 'lang prime').catch(function(){ return null; }).then(function(){
     return tryEngine(0).then(function(w){ ocrWorker = w; cacheEngine(lastGoodSrc); return w; });
   });
 }
@@ -2173,7 +2180,7 @@ function tryEngEngine(idx){
 }
 function getEngWorker(){
   if(engWorker) return Promise.resolve(engWorker);
-  return primeLangCache().then(function(){
+  return withTimeout(primeLangCache(), 20000, 'lang prime').catch(function(){ return null; }).then(function(){
     return tryCachedEngine('eng').catch(function(){ return tryEngEngine(0); }).then(function(w){
       engWorker = w; cacheEngine(lastGoodSrc);
       return w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' }).then(function(){ return w; });
