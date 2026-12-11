@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v89</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v90</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1995,11 +1995,17 @@ function seedEngineFromSelf(){
   function put(k, u){
     return fetch(u).then(function(r){ if(!r.ok) throw new Error(u + ' ' + r.status); return r.text(); }).then(function(t){ return idbSet(k, t); });
   }
-  return Promise.all([
+  function putBin(k, u){
+    return fetch(u).then(function(r){ if(!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(function(t){ return idbSet(k, t); });
+  }
+  var jobs = [
     put('eng-lib.js', B + 'tesseract.min.js'),
     put('eng-worker.js', B + 'worker.min.js'),
-    put('eng-core-simd.wasm.js', B + 'tesseract-core-simd.wasm.js')
-  ]);
+    put('eng-core-simd.wasm.js', B + 'tesseract-core-simd.wasm.js'),
+    putBin('./chi_sim.traineddata', B + 'chi_sim.traineddata')
+  ];
+  jobs.push(putBin('./eng.traineddata', 'https://gcore.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/eng.traineddata').catch(function(){}));
+  return Promise.all(jobs);
 }
 function tryCachedEngine(langCode){
   return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('eng-core.wasm.js')]).then(function(c){
