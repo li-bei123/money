@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v85</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v86</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1946,7 +1946,9 @@ document.getElementById('billViewer').addEventListener('click', function(e){
 /* SECTION: ocr engine */
 var OCR_SOURCES = [
   { base: 'https://registry.npmmirror.com/tesseract.js/5.1.1/files/dist', core: 'https://registry.npmmirror.com/tesseract.js-core/5.1.1/files' },
-  { base: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist', core: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1' }
+  { base: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist', core: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1' },
+  { base: 'https://gcore.jsdelivr.net/npm/tesseract.js@5.1.1/dist', core: 'https://gcore.jsdelivr.net/npm/tesseract.js-core@5.1.1' },
+  { base: 'https://unpkg.com/tesseract.js@5.1.1/dist', core: 'https://unpkg.com/tesseract.js-core@5.1.1' }
 ];
 var OCR_LANGS = [
   { path: 'https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main', gzip: false },
@@ -1968,6 +1970,56 @@ function loadScript(src){
     s.onerror = function(){ s.remove(); rej(new Error('script load failed')); };
     document.head.appendChild(s);
   }), 25000, '引擎下载');
+}
+var lastGoodSrc = null, engCaching = false;
+function cacheEngine(src){
+  if(!src || engCaching) return;
+  engCaching = true;
+  Promise.all([
+    fetch(src.base + '/tesseract.min.js').then(function(r){ return r.ok ? r.text() : Promise.reject(new Error('lib')); }),
+    fetch(src.base + '/worker.min.js').then(function(r){ return r.ok ? r.text() : Promise.reject(new Error('worker')); })
+  ]).then(function(t){
+    return idbSet('eng-lib.js', t[0]).then(function(){ return idbSet('eng-worker.js', t[1]); });
+  }).then(function(){
+    return Promise.all([
+      fetch(src.core + '/tesseract-core-simd.wasm.js').then(function(r){ return r.ok ? r.text() : Promise.reject(new Error('simd')); }).then(function(x){ return idbSet('eng-core-simd.wasm.js', x); }).catch(function(){}),
+      fetch(src.core + '/tesseract-core.wasm.js').then(function(r){ return r.ok ? r.text() : Promise.reject(new Error('core')); }).then(function(x){ return idbSet('eng-core.wasm.js', x); }).catch(function(){})
+    ]);
+  }).catch(function(){});
+}
+function tryCachedEngine(){
+  return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('eng-core.wasm.js')]).then(function(c){
+    var lib = c[0], wor = c[1], cs = c[2], cp = c[3];
+    if(!lib || !wor || (!cs && !cp)) return Promise.reject(new Error('no engine cache'));
+    var cb = {};
+    if(cs) cb['tesseract-core-simd.wasm.js'] = URL.createObjectURL(new Blob([cs], { type: 'application/javascript' }));
+    if(cp) cb['tesseract-core.wasm.js'] = URL.createObjectURL(new Blob([cp], { type: 'application/javascript' }));
+    var shim = 'var __cb=' + JSON.stringify(cb) + ';var __ois=importScripts;importScripts=function(u){var f=String(u).split("/").pop();if(__cb[f])return __ois(__cb[f]);return __ois(u);};\n';
+    var libP = window.Tesseract ? Promise.resolve() : new Promise(function(res, rej){
+      var s = document.createElement('script');
+      s.src = URL.createObjectURL(new Blob([lib], { type: 'application/javascript' }));
+      s.onload = res; s.onerror = function(){ rej(new Error('lib blob failed')); };
+      document.head.appendChild(s);
+    });
+    return libP.then(function(){
+      var wurl = URL.createObjectURL(new Blob([shim + wor], { type: 'application/javascript' }));
+      var chain = Promise.reject(new Error('no lang source'));
+      OCR_LANGS.forEach(function(lang){
+        chain = chain.catch(function(){
+          setOcrProgress(2, '正在启动识别引擎（本地档案）…');
+          return withTimeout(Tesseract.createWorker('chi_sim', 1, {
+            workerPath: wurl, corePath: 'localcache', langPath: lang.path, gzip: lang.gzip,
+            logger: function(m){
+              if(m.status === 'recognizing text' && ocrTotal > 0){ setOcrProgress((ocrDone + m.progress) / ocrTotal * 60, null); }
+              else if(m.status === 'loading language traineddata'){ setOcrProgress(null, '正在准备中文语言包…'); }
+              else if(m.status === 'loading tesseract core' || m.status === 'initializing tesseract' || m.status === 'initializing api'){ setOcrProgress(null, '正在启动识别引擎（本地档案）…'); }
+            }
+          }), 90000, '引擎加载');
+        });
+      });
+      return chain;
+    });
+  });
 }
 function setOcrProgress(pct, text){
   document.getElementById('ocrProgress').hidden = false;
@@ -2041,6 +2093,10 @@ function primeLangCache(){
   return Promise.all(jobs).then(function(){ ocrPrimed = true; }).catch(function(){ ocrPrimed = false; });
 }
 function tryEngine(idx){
+  if(idx === 0) return tryCachedEngine().catch(function(){ return tryEngineSrc(0); });
+  return tryEngineSrc(idx);
+}
+function tryEngineSrc(idx){
   if(idx >= OCR_SOURCES.length) return Promise.reject(new Error('engine sources exhausted'));
   var src = OCR_SOURCES[idx];
   var p = window.Tesseract ? Promise.resolve() : loadScript(src.base + '/tesseract.min.js');
@@ -2066,13 +2122,13 @@ function tryEngine(idx){
         }), 90000, '引擎加载');
       });
     });
-    return chain.catch(function(){ return tryEngine(idx + 1); });
+    return chain.then(function(w){ lastGoodSrc = src; return w; }).catch(function(){ return tryEngine(idx + 1); });
   }).catch(function(){ return tryEngine(idx + 1); });
 }
 function getOcrWorker(){
   if(ocrWorker) return Promise.resolve(ocrWorker);
   return primeLangCache().then(function(){
-    return tryEngine(0).then(function(w){ ocrWorker = w; return w; });
+    return tryEngine(0).then(function(w){ ocrWorker = w; cacheEngine(lastGoodSrc); return w; });
   });
 }
 function tryEngEngine(idx){
@@ -2085,7 +2141,7 @@ function tryEngEngine(idx){
       corePath: src.core,
       langPath: OCR_LANGS[0].path,
       gzip: false
-    }), 90000, '数字引擎加载').then(function(w){
+    }), 90000, '数字引擎加载').then(function(w){ lastGoodSrc = src;
       return w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' }).then(function(){ return w; });
     });
   }).catch(function(){ return tryEngEngine(idx + 1); });
@@ -2093,7 +2149,7 @@ function tryEngEngine(idx){
 function getEngWorker(){
   if(engWorker) return Promise.resolve(engWorker);
   return primeLangCache().then(function(){
-    return tryEngEngine(0).then(function(w){ engWorker = w; return w; });
+    return tryEngEngine(0).then(function(w){ engWorker = w; cacheEngine(lastGoodSrc); return w; });
   });
 }
 function imageToSlices(file){
