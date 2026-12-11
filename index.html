@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v87</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v88</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1990,7 +1990,7 @@ function cacheEngine(src){
     ]);
   }).catch(function(){});
 }
-function tryCachedEngine(){
+function tryCachedEngine(langCode){
   return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('eng-core.wasm.js')]).then(function(c){
     var lib = c[0], wor = c[1], cs = c[2], cp = c[3];
     if(!lib || !wor || (!cs && !cp)) return Promise.reject(new Error('no engine cache'));
@@ -2010,7 +2010,7 @@ function tryCachedEngine(){
       OCR_LANGS.forEach(function(lang){
         chain = chain.catch(function(){
           setOcrProgress(2, '正在启动识别引擎（本地档案）…');
-          return withTimeout(Tesseract.createWorker('chi_sim', 1, {
+          return withTimeout(Tesseract.createWorker(langCode || 'chi_sim', 1, {
             workerPath: wurl, corePath: 'localcache', langPath: lang.path, gzip: lang.gzip,
             logger: function(m){
               if(m.status === 'recognizing text' && ocrTotal > 0){ setOcrProgress((ocrDone + m.progress) / ocrTotal * 60, null); }
@@ -2152,7 +2152,10 @@ function tryEngEngine(idx){
 function getEngWorker(){
   if(engWorker) return Promise.resolve(engWorker);
   return primeLangCache().then(function(){
-    return tryEngEngine(0).then(function(w){ engWorker = w; cacheEngine(lastGoodSrc); return w; });
+    return tryCachedEngine('eng').catch(function(){ return tryEngEngine(0); }).then(function(w){
+      engWorker = w; cacheEngine(lastGoodSrc);
+      return w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' }).then(function(){ return w; });
+    });
   });
 }
 function imageToSlices(file){
