@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v88</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v89</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1990,6 +1990,17 @@ function cacheEngine(src){
     ]);
   }).catch(function(){});
 }
+function seedEngineFromSelf(){
+  var B = SELF_BASE;
+  function put(k, u){
+    return fetch(u).then(function(r){ if(!r.ok) throw new Error(u + ' ' + r.status); return r.text(); }).then(function(t){ return idbSet(k, t); });
+  }
+  return Promise.all([
+    put('eng-lib.js', B + 'tesseract.min.js'),
+    put('eng-worker.js', B + 'worker.min.js'),
+    put('eng-core-simd.wasm.js', B + 'tesseract-core-simd.wasm.js')
+  ]);
+}
 function tryCachedEngine(langCode){
   return Promise.all([idbGet('eng-lib.js'), idbGet('eng-worker.js'), idbGet('eng-core-simd.wasm.js'), idbGet('eng-core.wasm.js')]).then(function(c){
     var lib = c[0], wor = c[1], cs = c[2], cp = c[3];
@@ -2096,7 +2107,12 @@ function primeLangCache(){
   return Promise.all(jobs).then(function(){ ocrPrimed = true; }).catch(function(){ ocrPrimed = false; });
 }
 function tryEngine(idx){
-  if(idx === 0) return tryCachedEngine().catch(function(){ return tryEngineSrc(0); });
+  if(idx === 0){
+    return tryCachedEngine().catch(function(e){
+      try{ console.warn('cached-engine-fail:', e && e.message); }catch(_e){}
+      return seedEngineFromSelf().catch(function(){ return null; }).then(function(){ return tryCachedEngine(); });
+    }).catch(function(){ return tryEngineSrc(0); });
+  }
   return tryEngineSrc(idx);
 }
 function tryEngineSrc(idx){
@@ -2333,8 +2349,8 @@ function runOcr(files){
       toast('数字精读引擎不可用，请仔细核对金额');
       finishOcr(all);
     });
-  }).catch(function(){
-    ocrFail('识别引擎加载失败（可能是网络问题）。点"重试"再试一次；着急的话也可以先用下方粘贴文字的方式记账。');
+  }).catch(function(e){
+    ocrFail('识别引擎加载失败：' + ((e && e.message) || '网络问题') + '。点"重试"再试一次；着急的话也可以先用下方粘贴文字的方式记账。');
   }).then(function(){ ocrBusy = false; });
 }
 document.getElementById('uploadZone').addEventListener('click', function(){
