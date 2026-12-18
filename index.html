@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v96</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v97</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -888,6 +888,7 @@ function inferDir(text){
   if(/退款|退货|冲正/.test(t)) return 'refund';
   if(/工资|代发|奖金|薪酬/.test(t)) return 'income';
   if(/转入|利息|报销/.test(t)) return 'income';
+  if(/收到|汇款/.test(t)) return 'income';
   return 'expense';
 }
 function cleanType(s){
