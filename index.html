@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v91</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v92</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -420,6 +420,15 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
         <button class="btn danger" id="resetBtn">清空数据</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden>
       </div>
+    </div>
+    <div class="card">
+      <h2>☁️ 云端识别（精度更高，可选）</h2>
+      <div class="set-row">
+        <input type="password" id="vlKeyInput" placeholder="粘贴阿里云百炼 API Key（sk- 开头）" style="flex:1;min-width:220px">
+        <button class="btn" id="vlKeySave">启用</button>
+        <button class="btn ghost" id="vlKeyClear">关闭</button>
+      </div>
+      <p class="hint" style="margin-top:6px">启用后截图识别改由通义专业OCR大模型完成，精度远高于本地引擎；Key 在百炼控制台免费创建，只存在这台设备；清空即回到本地识别。</p>
     </div>
     <div class="card">
       <h2>📚 版本记录</h2>
@@ -2277,8 +2286,58 @@ function finishOcr(list){
   renderPreview();
   if(dupN > 0) toast('识别 ' + list.length + ' 笔已全部展示，其中 ' + dupN + ' 笔为重复账单不入账，请核对其余 ' + (list.length - dupN) + ' 笔');
 }
+function runOcrVl(files, key){
+  ocrBusy = true; ocrDone = 0; ocrTotal = 0;
+  lastOcrFiles = files;
+  saveBills(files);
+  setOcrProgress(0, '准备云端识别（大模型）…');
+  var PROMPT = '你是银行交易提醒截图的OCR。请把图中所有完整的银行卡交易提醒卡片按从上到下顺序逐张输出，严格使用下面的格式，每行一个字段，卡片之间空一行；被画面顶部或底部切断的半截卡片直接忽略，不要输出任何解释文字：\n交易提醒\n金额 X元\n尾号 XXXX\n交易时间 M月D日HH:MM\n交易类型 <完整交易类型文字>\n【招商银行】';
+  var fullText = '';
+  var jobs = [];
+  var chain = Promise.resolve();
+  files.forEach(function(f){
+    chain = chain.then(function(){
+      return imageToSlices(f).then(function(ss){ jobs = jobs.concat(ss); });
+    });
+  });
+  chain.then(function(){
+    ocrTotal = jobs.length;
+    var seq = Promise.resolve();
+    jobs.forEach(function(cv, ji){
+      seq = seq.then(function(){
+        setOcrProgress(ji / Math.max(1, ocrTotal) * 90, '云端识别第 ' + (ji + 1) + '/' + ocrTotal + ' 段…');
+        var durl = cv.toDataURL('image/jpeg', 0.85);
+        return withTimeout(fetch('https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'qwen-vl-ocr', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: durl } }, { type: 'text', text: PROMPT }] }] })
+        }).then(function(r){
+          if(r.status === 401) throw new Error('API Key 无效（到设置页重新粘贴）');
+          if(!r.ok) throw new Error('接口返回 ' + r.status);
+          return r.json();
+        }).then(function(j){
+          var m = j && j.choices && j.choices[0] && j.choices[0].message;
+          fullText += (m && typeof m.content === 'string' ? m.content : '') + '\n';
+          ocrDone++;
+        }), 60000, '云端识别段');
+      });
+    });
+    return seq;
+  }).then(function(){
+    var all = parseSMS(ocrNormalize(fullText));
+    document.getElementById('ocrProgress').hidden = true;
+    ocrBusy = false;
+    if(!all.length){ toast('云端识别完成，但没有解析出交易，请核对截图'); return; }
+    finishOcr(all);
+  }).catch(function(e){
+    ocrFail('云端识别失败：' + ((e && e.message) || '网络问题') + '。点"重试"再试一次，或到设置清空 Key 回到本地识别。');
+    ocrBusy = false;
+  });
+}
 function runOcr(files){
   if(ocrBusy){ toast('正在识别中，请稍候'); return; }
+  var vlKey = ''; try{ vlKey = localStorage.getItem('expense-helper-vlok') || ''; }catch(e){}
+  if(vlKey){ runOcrVl(files, vlKey); return; }
   ocrBusy = true; ocrDone = 0; ocrTotal = 0;
   lastOcrFiles = files;
   saveBills(files);
@@ -2878,6 +2937,21 @@ document.getElementById('mAddBtn').addEventListener('click', function(){
 document.getElementById('eSaveBtn').addEventListener('click', saveEdit);
 document.getElementById('eDeleteBtn').addEventListener('click', deleteEdit);
 document.getElementById('billViewerClose').addEventListener('click', function(e){ e.stopPropagation(); closeBillViewer(); });
+(function(){
+  var inp = document.getElementById('vlKeyInput');
+  try{ var kv = localStorage.getItem('expense-helper-vlok'); if(kv) inp.value = kv; }catch(e){}
+  document.getElementById('vlKeySave').addEventListener('click', function(){
+    var v = inp.value.trim();
+    if(!v){ toast('请先粘贴 API Key'); return; }
+    try{ localStorage.setItem('expense-helper-vlok', v); }catch(e){}
+    toast('云端识别已启用，上传截图即走大模型');
+  });
+  document.getElementById('vlKeyClear').addEventListener('click', function(){
+    try{ localStorage.removeItem('expense-helper-vlok'); }catch(e){}
+    inp.value = '';
+    toast('已清空，回到本地识别');
+  });
+})();
 window.addEventListener('popstate', function(){
   var v = document.getElementById('billViewer');
   if(!v.hidden){ v._pushed = false; closeBillViewer(); }
