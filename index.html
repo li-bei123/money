@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v93</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v94</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1034,7 +1034,6 @@ function parseSMS(text){
     if(!seg || !seg.trim()) return;
     var t = extractField(seg) || extractRaw(seg);
     if(!t) return;
-    t._dup = state.tx.some(function(x){ return txKey(x) === k; });
     out.push(t);
   });
   return out;
