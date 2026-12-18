@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v95</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v96</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -2241,7 +2241,8 @@ function engAmt(s, d){
   return v > 0 ? v : null;
 }
 function wordTime(w, words){
-  var near = words.filter(function(x){ return x !== w && x.bbox.y0 >= w.bbox.y1 - 20 && x.bbox.y0 <= w.bbox.y1 + 230; });
+  if(!w || !w.bbox) return null;
+  var near = words.filter(function(x){ return x && x.bbox && x !== w && x.bbox.y0 >= w.bbox.y1 - 20 && x.bbox.y0 <= w.bbox.y1 + 230; });
   function cy(x){ return (x.bbox.y0 + x.bbox.y1) / 2; }
   near.sort(function(a,b){ return cy(a) - cy(b); });
   var lines = [];
@@ -2292,7 +2293,6 @@ function runOcrVl(files, key){
   saveBills(files);
   setOcrProgress(0, '准备云端识别（大模型）…');
   var PROMPT = '你是银行交易提醒截图的OCR。请把图中所有银行卡交易提醒卡片按从上到下顺序逐张输出，严格使用下面的格式，每行一个字段，卡片之间空一行；只输出金额、尾号、交易时间、交易类型四个字段都能看清的卡片，缺任何一个字段的半截卡片直接忽略；不要输出任何解释文字：\n交易提醒\n金额 X元\n尾号 XXXX\n交易时间 M月D日HH:MM\n交易类型 <完整交易类型文字>\n【招商银行】';
-  var fullText = '';
   var jobs = [];
   var chain = Promise.resolve();
   files.forEach(function(f){
@@ -2302,23 +2302,48 @@ function runOcrVl(files, key){
   });
   chain.then(function(){
     ocrTotal = jobs.length;
-    var merged = [];
-    function keyOf(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + normText(t.merchant || ''); }
-    for(var ki = 0; ki < texts.length; ki++){
-      var lk = parseSMS(ocrNormalize(texts[ki] || ''));
-      if(ki > 0 && merged.length){
-        var tailKeys = {};
-        merged.slice(-6).forEach(function(p){ tailKeys[keyOf(p)] = 1; });
-        lk = lk.filter(function(t){ return !tailKeys[keyOf(t)]; });
+    var texts = new Array(jobs.length);
+    var seq = Promise.resolve();
+    jobs.forEach(function(cv, ji){
+      seq = seq.then(function(){
+        setOcrProgress(ji / Math.max(1, ocrTotal) * 90, '云端识别第 ' + (ji + 1) + '/' + ocrTotal + ' 段…');
+        var durl = cv.toDataURL('image/jpeg', 0.85);
+        return withTimeout(fetch('https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'qwen-vl-ocr', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: durl } }, { type: 'text', text: PROMPT }] }] })
+        }).then(function(r){
+          if(r.status === 401) throw new Error('API Key 无效（到设置页重新粘贴）');
+          if(!r.ok) throw new Error('接口返回 ' + r.status);
+          return r.json();
+        }).then(function(j){
+          var m = j && j.choices && j.choices[0] && j.choices[0].message;
+          texts[ji] = (m && typeof m.content === 'string') ? m.content : '';
+          ocrDone++;
+        }), 60000, '云端识别段');
+      });
+    });
+    return seq.then(function(){
+      var merged = [];
+      function keyOf(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + normText(t.merchant || ''); }
+      for(var ki = 0; ki < texts.length; ki++){
+        var lk = parseSMS(ocrNormalize(texts[ki] || ''));
+        if(ki > 0 && merged.length){
+          var tailKeys = {};
+          merged.slice(-6).forEach(function(p){ tailKeys[keyOf(p)] = 1; });
+          lk = lk.filter(function(t){ return !tailKeys[keyOf(t)]; });
+        }
+        merged = merged.concat(lk);
       }
-      merged = merged.concat(lk);
-    }
-    if(!merged.length){ toast('云端识别完成，但没有解析出交易，请核对截图'); document.getElementById('ocrProgress').hidden = true; ocrBusy = false; SLICE_OVER = 150; return; }
-    finishOcr(merged);
-    ocrBusy = false; SLICE_OVER = 150;
+      SLICE_OVER = 150;
+      if(!merged.length){ toast('云端识别完成，但没有解析出交易，请核对截图'); document.getElementById('ocrProgress').hidden = true; ocrBusy = false; return; }
+      finishOcr(merged);
+      ocrBusy = false;
+    });
   }).catch(function(e){
+    SLICE_OVER = 150;
     ocrFail('云端识别失败：' + ((e && e.message) || '网络问题') + '。点"重试"再试一次，或到设置清空 Key 回到本地识别。');
-    ocrBusy = false; SLICE_OVER = 150;
+    ocrBusy = false;
   });
 }
 function runOcr(files){
@@ -2348,9 +2373,9 @@ function runOcr(files){
               return worker.recognize(cv).then(function(r){
                 var cutY = j > 0 ? 150 : 0;
                 var lines = r.data.lines || [];
-                var txt = lines.length ? lines.filter(function(l){ return l.bbox.y0 >= cutY; }).map(function(l){ return l.text; }).join('\n') : r.data.text;
+                var txt = lines.length ? lines.filter(function(l){ return l && l.bbox && l.bbox.y0 >= cutY; }).map(function(l){ return l.text; }).join('\n') : r.data.text;
                 fullText += txt + '\n';
-                var words = (r.data.words || []).filter(function(wd){ return wd.bbox.y0 >= cutY; });
+                var words = (r.data.words || []).filter(function(wd){ return wd && wd.bbox && wd.bbox.y0 >= cutY; });
                 words.forEach(function(cd){
                   if(!/\d+\.\d{1,2}/.test(cd.text) || /[:：]/.test(cd.text)) return;
                   var tk = wordTime(cd, words);
@@ -2409,7 +2434,7 @@ function runOcr(files){
       finishOcr(all);
     });
   }).catch(function(e){
-    ocrFail('识别引擎加载失败：' + ((e && e.message) || '网络问题') + '。点"重试"再试一次；着急的话也可以先用下方粘贴文字的方式记账。');
+    ocrFail('本地识别失败：' + ((e && e.message) || '网络问题') + '。点"重试"再试一次；着急的话也可以先用下方粘贴文字的方式记账。');
   }).then(function(){ ocrBusy = false; });
 }
 document.getElementById('uploadZone').addEventListener('click', function(){
