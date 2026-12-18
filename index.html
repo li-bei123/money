@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v92</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v93</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -422,7 +422,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
       </div>
     </div>
     <div class="card">
-      <h2>☁️ 云端识别（精度更高，可选）</h2>
+      <h2>☁️ 云端识别（精度更高，可选） <span class="sync-chip" id="vlStatus" style="margin-left:6px"></span></h2>
       <div class="set-row">
         <input type="password" id="vlKeyInput" placeholder="粘贴阿里云百炼 API Key（sk- 开头）" style="flex:1;min-width:220px">
         <button class="btn" id="vlKeySave">启用</button>
@@ -2939,16 +2939,26 @@ document.getElementById('eDeleteBtn').addEventListener('click', deleteEdit);
 document.getElementById('billViewerClose').addEventListener('click', function(e){ e.stopPropagation(); closeBillViewer(); });
 (function(){
   var inp = document.getElementById('vlKeyInput');
+  var chip = document.getElementById('vlStatus');
+  function vlRender(){
+    var k = '';
+    try{ k = localStorage.getItem('expense-helper-vlok') || ''; }catch(e){}
+    if(k){ chip.textContent = '✓ 已启用 · 大模型识别'; chip.className = 'sync-chip ok'; }
+    else { chip.textContent = '未启用 · 本地识别'; chip.className = 'sync-chip'; }
+  }
   try{ var kv = localStorage.getItem('expense-helper-vlok'); if(kv) inp.value = kv; }catch(e){}
+  vlRender();
   document.getElementById('vlKeySave').addEventListener('click', function(){
     var v = inp.value.trim();
     if(!v){ toast('请先粘贴 API Key'); return; }
     try{ localStorage.setItem('expense-helper-vlok', v); }catch(e){}
+    vlRender();
     toast('云端识别已启用，上传截图即走大模型');
   });
   document.getElementById('vlKeyClear').addEventListener('click', function(){
     try{ localStorage.removeItem('expense-helper-vlok'); }catch(e){}
     inp.value = '';
+    vlRender();
     toast('已清空，回到本地识别');
   });
 })();
