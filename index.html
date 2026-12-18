@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v97</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v98</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -1041,6 +1041,8 @@ function parseSMS(text){
 }
 function ocrNormalize(text){
   return text.split('\n').map(function(ln){
+    ln = ln.replace(/[０-９]/g, function(ch){ return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+           .replace(/．/g, '.').replace(/，/g, ',').replace(/：/g, ':').replace(/　/g, ' ');
     return ln.replace(/拌音/g, '抖音')
              .replace(/支[何村付]宝/g, '支付宝')
              .replace(/招[高商]银行/g, '招商银行')
@@ -2293,7 +2295,7 @@ function runOcrVl(files, key){
   lastOcrFiles = files;
   saveBills(files);
   setOcrProgress(0, '准备云端识别（大模型）…');
-  var PROMPT = '你是银行交易提醒截图的OCR。请把图中所有银行卡交易提醒卡片按从上到下顺序逐张输出，严格使用下面的格式，每行一个字段，卡片之间空一行；只输出金额、尾号、交易时间、交易类型四个字段都能看清的卡片，缺任何一个字段的半截卡片直接忽略；不要输出任何解释文字：\n交易提醒\n金额 X元\n尾号 XXXX\n交易时间 M月D日HH:MM\n交易类型 <完整交易类型文字>\n【招商银行】';
+  var PROMPT = '你是银行交易提醒截图的OCR。请把图中所有银行卡交易提醒卡片按从上到下顺序逐张输出，严格使用下面的格式，每行一个字段，卡片之间空一行；只输出金额、尾号、交易时间、交易类型四个字段都能看清的卡片，缺任何一个字段的半截卡片直接忽略；金额必须用半角阿拉伯数字原样抄写（例如 21.93元），禁止汉字数字、全角数字或省略；不要输出任何解释文字：\n交易提醒\n金额 X元\n尾号 XXXX\n交易时间 M月D日HH:MM\n交易类型 <完整交易类型文字>\n【招商银行】';
   var jobs = [];
   var chain = Promise.resolve();
   files.forEach(function(f){
@@ -2320,6 +2322,7 @@ function runOcrVl(files, key){
         }).then(function(j){
           var m = j && j.choices && j.choices[0] && j.choices[0].message;
           texts[ji] = (m && typeof m.content === 'string') ? m.content : '';
+          try{ console.info('VL原文 段' + (ji + 1) + ':', texts[ji]); }catch(_e){}
           ocrDone++;
         }), 60000, '云端识别段');
       });
