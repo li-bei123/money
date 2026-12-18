@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v101</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v102</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -2354,17 +2354,33 @@ function runOcrVl(files, key){
       });
     });
     return seq.then(function(){
-      var merged = [];
+      var items = [], itemByKey = {};
       function keyOf(t){ return t.date + '|' + t.time + '|' + t.amount + '|' + t.dir; }
+      function quality(t){ return (t.amount > 0 ? 4 : 0) + (t.time ? 2 : 0) + Math.min(normText(t.merchant || '').length, 30) / 100; }
       for(var ki = 0; ki < texts.length; ki++){
         var lk = parseSMS(ocrNormalize(texts[ki] || ''));
-        if(ki > 0 && merged.length){
-          var seenKeys = {};
-          merged.forEach(function(p){ seenKeys[keyOf(p)] = 1; });
-          lk = lk.filter(function(t){ return !seenKeys[keyOf(t)]; });
-        }
-        merged = merged.concat(lk);
+        var cnt = {};
+        lk.forEach(function(t){
+          var kk = keyOf(t);
+          cnt[kk] = (cnt[kk] || 0) + 1;
+          var it = itemByKey[kk];
+          if(!it){ it = { k: kk, best: t, n: 0 }; itemByKey[kk] = it; items.push(it); }
+          if(quality(t) > quality(it.best)) it.best = t;
+          if(cnt[kk] > it.n) it.n = cnt[kk];
+        });
       }
+      var pos = {};
+      items.forEach(function(it){ if(it.best.amount > 0) pos[it.best.date + '|' + it.best.time] = 1; });
+      var merged = [];
+      items.forEach(function(it){
+        if(!(it.best.amount > 0) && pos[it.best.date + '|' + it.best.time]) return;
+        var copies = Math.max(1, it.n);
+        for(var c2 = 0; c2 < copies; c2++) merged.push(it.best);
+      });
+      merged.sort(function(a, b){
+        var ka2 = a.date + ' ' + (a.time || '00:00'), kb2 = b.date + ' ' + (b.time || '00:00');
+        return ka2 < kb2 ? -1 : (ka2 > kb2 ? 1 : 0);
+      });
       SLICE_OVER = 150;
       for(var mi = 1; mi < merged.length; mi++){
         var a = merged[mi - 1], b = merged[mi];
