@@ -238,7 +238,7 @@ details.manual summary{cursor:pointer;font-weight:600;color:var(--accent);font-s
   <!-- SECTION: header -->
   <div class="topbar">
     <h1><span class="logo">💰</span>记账小助手</h1>
-    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v99</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><button type="button" class="btn ghost ver-btn" id="verSaveBtn">💾 保存版本</button><span class="sync-chip" id="syncStatus">云同步未连接</span><span class="ver-tag">v100</span></span>
   </div>
 
   <!-- SECTION: panel record -->
@@ -984,6 +984,11 @@ function extractField(seg){
   var amount = pickAmount(seg);
   var noamt = !amount;
   var tm = seg.match(/(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/);
+  var noTime = false;
+  if(!tm){
+    var td = seg.match(/(\d{1,2})月(\d{1,2})日/);
+    if(td){ tm = [td[0], td[1], td[2], '0', '00']; noTime = true; }
+  }
   if(!tm) return null;
   if(noamt && !/交易(?:类型|动向)/.test(seg)) return null;
   var tyVal = pickType(seg);
@@ -1001,10 +1006,16 @@ function extractField(seg){
   var tail = seg.match(/尾[号己与亏]\s*(\d{3,4})/);
   var t0 = buildTx(amount, +tm[1], +tm[2], +tm[3], tm[4], typeStr, tail ? tail[1] : '');
   if(noamt){ t0.amount = 0; t0._noamt = true; }
+  if(noTime){ t0.time = ''; }
   return t0;
 }
 function extractRaw(seg){
   var tm = seg.match(/(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/);
+  var noTime = false;
+  if(!tm){
+    var td = seg.match(/(\d{1,2})月(\d{1,2})日/);
+    if(td){ tm = [td[0], td[1], td[2], '0', '00']; noTime = true; }
+  }
   if(!tm) return null;
   var clean = cleanType(seg);
   if(isIgnoredXfer(clean) || isIgnoredSalary(clean)) return null;
@@ -1024,6 +1035,7 @@ function extractRaw(seg){
   if(!(amount > 0)) return null;
   var tail = seg.match(/(?:尾号|账户)\s*(\d{3,4})/);
   var t = buildTx(amount, +tm[1], +tm[2], +tm[3], tm[4], typeStr, tail ? tail[1] : '');
+  if(noTime){ t.time = ''; }
   if(t.merchant.length > 40) t.merchant = t.merchant.slice(0, 40) + '…';
   return t;
 }
@@ -1081,6 +1093,7 @@ function renderPreview(){
     else if(!t._sure){ var ab = document.createElement('span'); ab.className = 'badge attn'; ab.textContent = '分类请确认'; head.appendChild(ab); }
     if(t._corrected){ var cb2 = document.createElement('span'); cb2.className = 'badge'; cb2.textContent = '金额已校正'; head.appendChild(cb2); }
     if(t._noamt){ var nb2 = document.createElement('span'); nb2.className = 'badge attn'; nb2.textContent = '金额未读出'; head.appendChild(nb2); }
+    if(t._suspect){ var sb2 = document.createElement('span'); sb2.className = 'badge attn'; sb2.textContent = '疑似重复·默认不入'; head.appendChild(sb2); }
     var ck = document.createElement('label'); ck.className = 'p-check';
     var cb = document.createElement('input'); cb.type = 'checkbox';
     cb.checked = !t._dup; cb.disabled = t._dup;
@@ -2348,6 +2361,12 @@ function runOcrVl(files, key){
         merged = merged.concat(lk);
       }
       SLICE_OVER = 150;
+      for(var mi = 1; mi < merged.length; mi++){
+        var a = merged[mi - 1], b = merged[mi];
+        var ka = a.date + '|' + a.time + '|' + a.amount + '|' + a.dir + '|' + normText(a.merchant || '');
+        var kb = b.date + '|' + b.time + '|' + b.amount + '|' + b.dir + '|' + normText(b.merchant || '');
+        if(ka === kb && !b._suspect){ b._suspect = true; b._include = false; }
+      }
       if(!merged.length){ toast('云端识别完成，但没有解析出交易，请核对截图'); document.getElementById('ocrProgress').hidden = true; ocrBusy = false; return; }
       finishOcr(merged);
       ocrBusy = false;
